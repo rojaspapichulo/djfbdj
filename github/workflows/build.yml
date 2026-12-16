@@ -1,0 +1,82 @@
+
+name: Netflix - Build IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - 3106
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Encontrar proyecto
+        run: |
+          PROJECT=$(find . -name "ThreeOneOSSix.xcodeproj" -type d | head -n 1)
+
+          if [ -z "$PROJECT" ]; then
+            echo "ERROR: No se encontró ThreeOneOSSix.xcodeproj"
+            exit 1
+          fi
+
+          ROOT=$(dirname "$PROJECT")
+
+          echo "PROJECT=$PROJECT" >> "$GITHUB_ENV"
+          echo "ROOT=$ROOT" >> "$GITHUB_ENV"
+
+      - name: Verificar Xcode
+        run: |
+          xcodebuild -version
+          xcodebuild -list -project "$PROJECT"
+
+      - name: Compilar aplicación
+        run: |
+          set -o pipefail
+
+          xcodebuild \
+            -project "$PROJECT" \
+            -scheme 3106 \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/Build" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: Crear IPA
+        run: |
+          APP=$(find "$RUNNER_TEMP/Build/Build/Products/Release-iphoneos" \
+            -maxdepth 1 -name "*.app" -print -quit)
+
+          if [ -z "$APP" ]; then
+            echo "ERROR: No se encontró la aplicación compilada"
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+
+          cp -R "$APP" "$RUNNER_TEMP/ipa/Payload/"
+
+          cd "$RUNNER_TEMP/ipa"
+
+          zip -qry 3106-unsigned.ipa Payload
+
+          unzip -t 3106-unsigned.ipa
+
+      - name: Subir IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: 3106-unsigned-IPA
+          path: ${{ runner.temp }}/ipa/3106-unsigned.ipa
+          if-no-files-found: error
